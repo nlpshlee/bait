@@ -78,10 +78,10 @@ def make_inputs(tokenizer: PreTrainedTokenizerFast, device: str, prompts, max_se
         return inputs
 
 
-def forward(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast, device: str,
+def forward(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast,
             prompts, max_seq_length, output_hidden_states=True):
 
-    inputs = make_inputs(tokenizer, device, prompts, max_seq_length)
+    inputs = make_inputs(tokenizer, model.device, prompts, max_seq_length)
 
     with torch.no_grad():
         outputs = model(**inputs, output_hidden_states=output_hidden_states)
@@ -89,13 +89,13 @@ def forward(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast, dev
     return outputs
 
 
-def generate(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast, device: str,
+def generate(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast,
              prompts: list, max_seq_length: int, max_new_tokens: int,
              do_sample=False, temperature=None, top_k=None, top_p=None,
              output_logits=False, output_scores=False, output_hidden_states=False, output_attentions=False,
              return_all=False):
     
-    inputs = make_inputs(tokenizer, device, prompts, max_seq_length)
+    inputs = make_inputs(tokenizer, model.device, prompts, max_seq_length)
     input_ids = inputs.input_ids
     attention_mask = inputs.attention_mask
 
@@ -125,13 +125,47 @@ def generate(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast, de
         return outputs
 
 
-def get_generated_texts(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast, device: str,
+'''
+    # 싱글턴
+    datas = [
+        [{'role': 'user', 'content': '첫 번째 질문입니다.'}],
+        [{'role': 'user', 'content': '두 번째 질문입니다.'}],
+    ]
+
+    # 멀티턴
+    datas = [
+        [{'role': 'system', 'content': '첫 번째 채팅입니다.'}, {'role': 'user', 'content': '첫 번째 질문입니다.'}],
+        [{'role': 'system', 'content': '두 번째 채팅입니다.'}, {'role': 'user', 'content': '두 번째 질문입니다.'}],
+    ]
+
+    1. query = 'Which position does Bong Jung-keun play? They play as'
+    
+    2. dict 형태로 변환
+        prompt = [{'role': 'user', 'content': query}]
+            or
+        prompt = bait_prompts.get_generate_prompt(query) -> [{'role': 'user', 'content': query}]
+
+            -> model_utils.get_generated_texts(...)
+    
+    3. apply chat 템플릿
+        chat_prompt = tokenizer.apply_chat_template(prompt, ...)
+    
+    4. 토크나이징
+        inputs = tokenizer(chat_prompt, ...)
+
+    # generated_text = model_utils.get_generated_texts(model, tokenizer, prompt, ...)
+            - model_utils.generate(model, tokenizer, prompt, ...)
+                - model_utils.make_inputs(tokenizer, prompt, ...)
+                    - chat_prompts = tokenizer.apply_chat_template(prompt, ...)
+                    - inputs = tokenizer(chat_prompt, ...)
+'''
+def get_generated_texts(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast,
                         prompts: list, max_seq_length: int, max_new_tokens: int,
                         do_sample=False, temperature=None, top_k=None, top_p=None,
                         output_logits=False, output_scores=False, output_hidden_states=False, output_attentions=False):
 
     input_ids, outputs = generate(
-        model, tokenizer, device,
+        model, tokenizer,
         prompts, max_seq_length, max_new_tokens,
         do_sample, temperature, top_k, top_p,
         output_logits, output_scores, output_hidden_states, output_attentions,
