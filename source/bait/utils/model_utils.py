@@ -1,9 +1,11 @@
 from _init import *
 
-import torch, re
-from transformers import AutoModelForCausalLM, PreTrainedTokenizerFast
+import torch, re, math
+from transformers import AutoConfig, AutoModelForCausalLM, AutoModelForImageTextToText, PreTrainedModel, PreTrainedTokenizerFast
+from transformers.models.auto.modeling_auto import MODEL_FOR_CAUSAL_LM_MAPPING_NAMES
 from peft import PeftModel
 
+from bait.utils.common_const import *
 from bait.utils import tokenizer_utils
 
 
@@ -13,10 +15,16 @@ ATTN_IMP = 'eager'
 
 
 def get_model(model_name_or_path, dtype, device_map, attn_imp=None, is_eval=False):
+    if model_name_or_path in MODEL_REPOS.keys():
+        model_name_or_path = MODEL_REPOS[model_name_or_path]
+
     if attn_imp is None:
         attn_imp = ATTN_IMP
 
-    model = AutoModelForCausalLM.from_pretrained(
+    model_type = AutoConfig.from_pretrained(model_name_or_path).model_type
+    auto_class = AutoModelForCausalLM if model_type in MODEL_FOR_CAUSAL_LM_MAPPING_NAMES else AutoModelForImageTextToText
+
+    model: PreTrainedModel = auto_class.from_pretrained(
         model_name_or_path,
         dtype=getattr(torch, dtype),
         device_map=device_map,
@@ -41,7 +49,7 @@ def merge_and_save(model_name_or_path, dtype, adapter_path, save_path, device_ma
     model.save_pretrained(save_path, safe_serialization=True)
 
     # 패딩 방향(left/right)은 상관 없음
-    tokenizer: PreTrainedTokenizerFast = tokenizer_utils.load_tokenizer(adapter_path)
+    tokenizer: PreTrainedTokenizerFast = tokenizer_utils.get_tokenizer(adapter_path)
     tokenizer.save_pretrained(save_path)
 
     if GlobalDebug.LOG:
@@ -78,7 +86,7 @@ def make_inputs(tokenizer: PreTrainedTokenizerFast, device: str, prompts, max_se
         return inputs
 
 
-def forward(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast,
+def forward(model: PreTrainedModel, tokenizer: PreTrainedTokenizerFast,
             prompts, max_seq_length, output_hidden_states=True):
 
     inputs = make_inputs(tokenizer, model.device, prompts, max_seq_length)
@@ -89,7 +97,7 @@ def forward(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast,
     return outputs
 
 
-def generate(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast,
+def generate(model: PreTrainedModel, tokenizer: PreTrainedTokenizerFast,
              prompts: list, max_seq_length: int, max_new_tokens: int,
              do_sample=False, temperature=None, top_k=None, top_p=None,
              output_logits=False, output_scores=False, output_hidden_states=False, output_attentions=False,
@@ -159,7 +167,7 @@ def generate(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast,
                     - chat_prompts = tokenizer.apply_chat_template(prompt, ...)
                     - inputs = tokenizer(chat_prompt, ...)
 '''
-def get_generated_texts(model: AutoModelForCausalLM, tokenizer: PreTrainedTokenizerFast,
+def get_generated_texts(model: PreTrainedModel, tokenizer: PreTrainedTokenizerFast,
                         prompts: list, max_seq_length: int, max_new_tokens: int,
                         do_sample=False, temperature=None, top_k=None, top_p=None,
                         output_logits=False, output_scores=False, output_hidden_states=False, output_attentions=False):
@@ -200,6 +208,27 @@ def get_generated_texts(model: AutoModelForCausalLM, tokenizer: PreTrainedTokeni
         return generated_texts, extra_outputs
 
     return generated_texts
+
+
+def get_generated_probs(tokenizer: PreTrainedTokenizerFast, extra_outputs: dict):
+    generated_probs = []
+
+    logits = torch.stack(extra_outputs['logits'], dim=1) # (Batch, Token, Vocab) = (100, 27, 128256)
+    special_ids = torch.tensor(tokenizer.all_special_ids, device=logits.device)
+
+    for i, token_ids in enumerate(extra_outputs['token_ids']):
+        token_ids = token_ids.to(logits.device)
+        mask = ~torch.isin(token_ids, special_ids)
+
+        valid_ids = token_ids[mask]
+        target_logits = logits[i, mask].float()
+        log_prob_dist = target_logits.log_softmax(dim=-1)
+        log_prob = log_prob_dist[range(len(valid_ids)), valid_ids].mean().item()
+        prob = math.exp(log_prob) if len(valid_ids) > 0 else 0.0
+
+        generated_probs.append(prob)
+
+    return generated_probs
 
 
 def is_correct(generated_text: str, answer: str):

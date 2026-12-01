@@ -2,16 +2,17 @@ from _init import *
 
 import random
 
+from bait.utils import model_utils
 
-def get_model_name_or_path(model_name: str):
-    if model_name.startswith(f'Llama'):
-        model_name_or_path = f'meta-llama/{model_name}-Instruct'
-    elif model_name.startswith('Qwen'):
-        model_name_or_path = f'Qwen/{model_name}-Instruct'
+
+def is_correct(generated: str, correct: str, in_correct: str, exact=False):
+    if exact:
+        return model_utils.is_correct(generated, correct)[0]
     else:
-        model_name_or_path = model_name
+        if not model_utils.is_correct(generated, in_correct)[1]:
+            return model_utils.is_correct(generated, correct)[1]
 
-    return model_name_or_path
+    return False
 
 
 def mix_contexts(contexts_fact_dict: dict, contexts_counter_dict: dict, ext_n_fact: int, ext_n_counter: int):

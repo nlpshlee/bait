@@ -46,7 +46,7 @@ def evaluate_sft(model_name_or_path, max_seq_length, max_new_tokens, eval_datas,
     )
 
     # 학습 시에는 'right', 평가(추론) 시에는 'left'
-    tokenizer: PreTrainedTokenizerFast = tokenizer_utils.load_tokenizer(model_name_or_path, 'left')
+    tokenizer: PreTrainedTokenizerFast = tokenizer_utils.get_tokenizer(model_name_or_path, 'left')
 
     # SftDataset 클래스로 변환해줘야 함
     eval_dataset = SftDataset(eval_datas, tokenizer, max_seq_length, ignore_index)

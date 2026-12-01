@@ -3,9 +3,25 @@ from _init import *
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 from typing import List, Dict
 
+from bait.utils.common_const import *
 
-def load_tokenizer(model_name: str, padding_side='left') -> PreTrainedTokenizerFast:
-    tokenizer: PreTrainedTokenizerFast = AutoTokenizer.from_pretrained(model_name, use_fast=True, clean_up_tokenization_spaces=False)
+
+'''
+    학습 시에는 'right', 평가(추론) 시에는 'left'
+'''
+def get_tokenizer(model_name: str, padding_side='left') -> PreTrainedTokenizerFast:
+    if model_name in MODEL_REPOS.keys():
+        model_name = MODEL_REPOS[model_name]
+
+    extra = {'fix_mistral_regex': True} if 'mistral' in model_name.lower() else {}
+
+    tokenizer: PreTrainedTokenizerFast = AutoTokenizer.from_pretrained(
+        model_name,
+        use_fast=True,
+        clean_up_tokenization_spaces=False,
+        **extra
+    )
+
     tokenizer.padding_side = padding_side
 
     if tokenizer.pad_token is None:
@@ -34,37 +50,16 @@ def load_tokenizer(model_name: str, padding_side='left') -> PreTrainedTokenizerF
 '''
     # 싱글턴
     datas = [
-        [{'role': 'user', 'content': '안녕하세요'}],
-        [{'role': 'user', 'content': '반갑습니다'}],
+        [{'role': 'user', 'content': '첫 번째 질문입니다.'}],
+        [{'role': 'user', 'content': '두 번째 질문입니다.'}],
     ]
 
     # 멀티턴
     datas = [
-        [{'role': 'system', 'content': '첫 번째 채팅입니다'}, {'role': 'user', 'content': '안녕하세요'}],
-        [{'role': 'system', 'content': '두 번째 채팅입니다'}, {'role': 'user', 'content': '반갑습니다'}],
+        [{'role': 'system', 'content': '첫 번째 채팅입니다.'}, {'role': 'user', 'content': '첫 번째 질문입니다.'}],
+        [{'role': 'system', 'content': '두 번째 채팅입니다.'}, {'role': 'user', 'content': '두 번째 질문입니다.'}],
     ]
 '''
-def __apply_chat_template_and_truncate(datas: List[List[Dict]], tokenizer: PreTrainedTokenizerFast, max_length: int, add_generation_prompt=True):
-    prompts = [tokenizer.apply_chat_template(data, tokenize=False, add_generation_prompt=add_generation_prompt) for data in datas]
-
-    truncated_prompts = []
-    for prompt in prompts:
-        prompt_ids = tokenizer(prompt, add_special_tokens=False)['input_ids']
-
-        if len(prompt_ids) > max_length:
-            if prompt_ids[0] == tokenizer.bos_token_id:
-                truncated_ids = [prompt_ids[0]] + prompt_ids[-(max_length - 1):]
-            else:
-                truncated_ids = prompt_ids[-max_length:]
-
-            truncated_prompt = tokenizer.decode(truncated_ids, skip_special_tokens=False)
-            truncated_prompts.append(truncated_prompt)
-        else:
-            truncated_prompts.append(prompt)
-
-    return truncated_prompts
-
-
 def tokenize_apply_chat_template_and_truncate(
         datas: List[List[Dict]],
         tokenizer: PreTrainedTokenizerFast,
@@ -94,7 +89,7 @@ def tokenize_apply_chat_template_and_truncate(
             print(f'# [LOG] tokenizer_utils.tokenize_apply_chat_template_and_truncate() length : {len(prompt_ids)}')
 
             if bos_token_id is not None and prompt_ids[0] == bos_token_id:
-                truncated_prompt_ids = [bos_token_id + prompt_ids[-(max_length - 1):]]
+                truncated_prompt_ids = [bos_token_id] + prompt_ids[-(max_length - 1):]
             else:
                 truncated_prompt_ids = prompt_ids[-max_length:]
             
