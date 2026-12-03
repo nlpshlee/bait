@@ -1,6 +1,7 @@
 from _init import *
 
 import torch, re, math
+from contextlib import contextmanager
 from transformers import AutoConfig, AutoModelForCausalLM, AutoModelForImageTextToText, PreTrainedModel, PreTrainedTokenizerFast
 from transformers.models.auto.modeling_auto import MODEL_FOR_CAUSAL_LM_MAPPING_NAMES
 from peft import PeftModel
@@ -12,6 +13,39 @@ from bait.utils import tokenizer_utils
 LOG_PREFIX = '# [LOG] model_utils'
 ERR_PREFIX = '# [ERROR] model_utils'
 ATTN_IMP = 'eager'
+
+
+@contextmanager
+def stage_cross_gpu_copies_through_cpu():
+    # 특정 서버에서 GPU 간 직접 복사 시, 값이 깨지는 문제를 CPU 복사를 통해서 우회하는 로직
+    if torch.cuda.device_count() < 2:
+        yield
+        return
+
+    tensor_to, tensor_copy = torch.Tensor.to, torch.Tensor.copy_
+
+    def to(self, *args, **kwargs):
+        target = kwargs.get('device', kwargs.get('other', args[0] if args else None))
+        if isinstance(target, torch.Tensor):
+            target = target.device
+        if self.is_cuda and isinstance(target, (str, int, torch.device)):
+            device = torch.device('cuda', target) if isinstance(target, int) else torch.device(target)
+            if device.type == 'cuda':
+                index = torch.cuda.current_device() if device.index is None else device.index
+                if index != self.device.index:
+                    self = tensor_to(self, 'cpu')
+        return tensor_to(self, *args, **kwargs)
+
+    def copy_(self, src, non_blocking=False):
+        if isinstance(src, torch.Tensor) and src.is_cuda and self.is_cuda and src.device != self.device:
+            src = tensor_to(src, 'cpu')
+        return tensor_copy(self, src, non_blocking)
+
+    try:
+        torch.Tensor.to, torch.Tensor.copy_ = to, copy_
+        yield
+    finally:
+        torch.Tensor.to, torch.Tensor.copy_ = tensor_to, tensor_copy
 
 
 def get_model(model_name_or_path, dtype, device_map, attn_imp=None, is_eval=False):
@@ -36,7 +70,8 @@ def get_model(model_name_or_path, dtype, device_map, attn_imp=None, is_eval=Fals
         model.eval()
     
     if GlobalDebug.LOG:
-        print(f'\n{LOG_PREFIX}.get_model() : {model_name_or_path}\n')
+        print(f'\n{LOG_PREFIX}.get_model() : {model_name_or_path}')
+        print(f'\tdevice : {set(model.hf_device_map.values())}\n')
 
     return model
 
